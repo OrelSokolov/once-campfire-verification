@@ -29,7 +29,11 @@ OptionParser.new do |parser|
 end.parse!
 raise "use at least two rounds" unless options[:rounds] >= 2
 apps = options[:apps].split(",")
-allowed = %w[rails django laravel express express-bun elixir go rust c cpp]
+# The Crails image defaults to the published build of a pinned public source revision, pulled on
+# first use; a local build of the same sources is selected with CRAILS_IMAGE.
+CRYSTAL_PUBLISHED_REVISION = "1e7d31ba5e34162e2344b44a69a6444bb340e2eb"
+CRYSTAL_PUBLISHED_IMAGE = "ghcr.io/orelsokolov/once-campfire-crails:#{CRYSTAL_PUBLISHED_REVISION}"
+allowed = %w[rails django laravel express express-bun elixir go rust c cpp crails]
 raise "apps must be nonempty, unique and supported" unless !apps.empty? && apps.uniq == apps && apps.all? { |app| allowed.include?(app) }
 selected_routes = options[:routes].split(",")
 raise "unknown or empty route selection" unless !selected_routes.empty? && (selected_routes - %w[room_show messages_page sidebar search avatar static_css up post_message]).empty?
@@ -89,8 +93,13 @@ begin
     order = iteration.even? ? apps : apps.reverse
     order.each do |app|
       kind = runtimes.fetch(app)
-      images = { "rails" => "once-campfire:app", "rust" => "campfire-rust:app", "elixir" => "campfire-elixir:app", "express-bun" => "once-campfire-express:bun" }
+      images = { "rails" => "once-campfire:app", "rust" => "campfire-rust:app", "elixir" => "campfire-elixir:app", "express-bun" => "once-campfire-express:bun",
+        "crails" => CRYSTAL_PUBLISHED_IMAGE }
       image = ENV.fetch("#{env_name.(app)}_IMAGE", images.fetch(app, "once-campfire-#{app}:app"))
+      # A registry image (Crails' published build) is pulled on first use.
+      if image.include?("/") && !system("docker", "image", "inspect", image, out: File::NULL, err: File::NULL)
+        run("docker", "pull", "--quiet", image)
+      end
       source = File.join(options[:workspace], kind == "rails" ? "once-campfire" : "once-campfire-#{kind}")
       image_id = run("docker", "image", "inspect", "-f", "{{.Id}}", image).strip
       raise "#{app}: image changed between rounds" if metadata[:images].key?(app) && metadata[:images][app] != image_id
@@ -98,6 +107,9 @@ begin
       metadata[:image_labels][app] = JSON.parse(run("docker", "image", "inspect", "-f", "{{json .Config.Labels}}", image))
       source_identity = { head: run("git", "-C", source, "rev-parse", "HEAD").strip,
         dirty: !run("git", "-C", source, "status", "--porcelain", "--untracked-files=no").strip.empty? }
+      if image == CRYSTAL_PUBLISHED_IMAGE && !source_identity[:head].start_with?(CRYSTAL_PUBLISHED_REVISION)
+        raise "#{app}: the published image is #{CRYSTAL_PUBLISHED_REVISION}; check out #{source} at that revision"
+      end
       raise "#{app}: source changed between rounds" if metadata[:source_revisions].key?(app) && metadata[:source_revisions][app] != source_identity
       metadata[:source_revisions][app] = source_identity
       data = File.join(work, "runtime", Process.pid.to_s, "#{app}-#{iteration + 1}")
@@ -127,6 +139,7 @@ begin
       when "c" then {processes: 1, http_loops: config.fetch("CF_LOOPS", "affinity, capped at 4"), cache_bytes: config.fetch("CF_CACHE_BYTES", "67108864"), jobs: "in-process"}
       when "cpp" then {processes: 1, page_cache_mb: config.fetch("CAMPFIRE_PAGE_CACHE_MB", "32"), cable: "native", jobs: "in-process"}
       when "django" then {http_workers: config.fetch("WEB_WORKERS", config["REDIS_URL"].to_s.empty? ? "1" : "affinity, capped at 4"), runtime: "ASGI/Uvicorn", cable: "native", jobs: "leased auxiliary SQLite"}
+      when "crails" then {runtime: "Crystal", http_workers: config.fetch("WEB_CONCURRENCY"), transport: "serverX fork workers (SO_REUSEPORT)", cable: "Action Cable over in-process TCP bus", jobs: "in-process SQLite"}
       end
       unless %w[c cpp].include?(kind)
         metadata[:topology][app][:response_cache_mb] = config.fetch("CAMPFIRE_RESPONSE_CACHE_MB", "64")
