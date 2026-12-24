@@ -31,7 +31,7 @@ raise "use at least two rounds" unless options[:rounds] >= 2
 apps = options[:apps].split(",")
 # The Crails image defaults to the published build of a pinned public source revision, pulled on
 # first use; a local build of the same sources is selected with CRAILS_IMAGE.
-CRYSTAL_PUBLISHED_REVISION = "1e7d31ba5e34162e2344b44a69a6444bb340e2eb"
+CRYSTAL_PUBLISHED_REVISION = "2bb1e1f5652f4a0741afb9994c6c6e6673d88cbb"
 CRYSTAL_PUBLISHED_IMAGE = "ghcr.io/orelsokolov/once-campfire-crails:#{CRYSTAL_PUBLISHED_REVISION}"
 allowed = %w[rails django laravel express express-bun elixir go rust c cpp crails]
 raise "apps must be nonempty, unique and supported" unless !apps.empty? && apps.uniq == apps && apps.all? { |app| allowed.include?(app) }
